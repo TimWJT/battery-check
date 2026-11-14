@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Management;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+
+namespace BatteryCheck.Core;
+
+/// <summary>
+/// Reads power and battery state from Windows. READ-ONLY by design: it only calls
+/// Get*/Read*/Enum* APIs, opens registry keys without write access, and runs WMI queries.
+/// tests/ReadOnlyTests.cs scans this folder and fails the build if a write API ever appears.
+/// </summary>
+public static class PowerReader
+{
+    private sealed record SettingDef(string Group, string Name, Guid Sub, Guid Setting, Func<uint, string> Format, string? Hint = null);
+
+    private static readonly Guid SubVideo = new("7516b95f-f776-4464-8c53-06167f40cc99");
+    private static readonly Guid SubSleep = new("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+    private static readonly Guid SubProcessor = new("54533251-82be-4824-96c1-47b60b740d00");
+    private static readonly Guid SubButtons = new("4f971e89-eebd-4455-a8de-9e59040e7347");
+    private static readonly Guid SubDisk = new("0012ee47-9041-4b5d-9b77-535fba8b1442");
+    private static readonly Guid SubPci = new("501a4d13-42af-4429-9fd1-a8218c268e20");
+    private static readonly Guid SubUsb = new("2a737441-1930-4402-8d77-b2bebba308a3");
+    private static readonly Guid SubWireless = new("19cbb8fa-5279-450e-9fac-8a3d5fedd0c1");
+    private static readonly Guid SubMultimedia = new("9596fb26-9850-41fd-ac3e-f7c3c00afd4b");
+    private static readonly Guid SubEnergySaver = new("de830923-a562-41af-a086-e3a2c6bad2da");
+
+    private static readonly Guid EsChargeLevel = new("e69653ca-cf7f-4f05-aa73-cb833fa90ad4");
+    private static readonly Guid CpuMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
+
+    private static readonly string[] LidActions = { "Do nothing", "Sleep", "Hibernate", "Shut down" };
+    private static readonly string[] ButtonActions = { "Do nothing", "Sleep", "Hibernate", "Shut down", "Turn off the display" };
+
+    private static string Pct(uint v) => $"{v}%";
+    private static string Pick(string[] names, uint v) => v < names.Length ? names[v] : $"Option {v}";
+
+    private static readonly SettingDef[] Defs =
+    {
+        new("Energy saver", "Turns on by itself", SubEnergySaver, EsChargeLevel, Advice.EnergySaverTrigger,
+            "\"Always\" on battery means energy saver comes on every time you unplug."),
+        new("Energy saver", "How strict it is", SubEnergySaver, new("5c5bb349-ad29-4ee2-9d0b-2b25270f7a81"),
+            v => v == 1 ? "Aggressive" : "Standard",
+            "Aggressive limits more background work and visual effects."),
+        new("Energy saver", "Screen brightness while it's on", SubEnergySaver, new("13d09884-f74e-474a-a852-b6bde8ad03a8"),
+            v => $"{v}% of normal"),
+
+        new("Screen and sleep", "Turn off the screen after", SubVideo, new("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e"), Advice.Duration),
+        new("Screen and sleep", "Dim the screen after", SubVideo, new("17aaa29b-8b43-4b94-aafe-35f64daaf1ee"), Advice.Duration),
+        new("Screen and sleep", "Adaptive brightness", SubVideo, new("fbd9aa66-9553-4097-ba44-ed6e9d65eab8"), v => v == 0 ? "Off" : "On"),
+        new("Screen and sleep", "Sleep after", SubSleep, new("29f6c1db-86da-48c5-9fdb-f2b67b1f44da"), Advice.Duration),
+        new("Screen and sleep", "Hibernate after", SubSleep, new("9d7815a6-7ee4-497e-8888-515a05f02364"), Advice.Duration),
+        new("Screen and sleep", "Closing the lid", SubButtons, new("5ca83367-6e45-459f-a27b-476b1d01c936"), v => Pick(LidActions, v)),
+        new("Screen and sleep", "Pressing the power button", SubButtons, new("7648efa3-dd9c-4e3e-b566-50f929386280"), v => Pick(ButtonActions, v)),
+
+        new("Speed", "Maximum processor speed", SubProcessor, CpuMax, Pct,
+            "Below 100% caps how fast the processor can run."),
+        new("Speed", "Minimum processor speed", SubProcessor, new("893dee8e-2bef-41e0-89c6-b55d0929964c"), Pct),
+        new("Speed", "Processor boost", SubProcessor, new("be337238-0d82-4146-a960-4f3749d470c7"),
+            v => Pick(new[] { "Off", "On", "Aggressive", "Efficient", "Efficient aggressive", "Aggressive at guaranteed", "Efficient aggressive at guaranteed" }, v),
+            "Boost is the short burst of extra speed. Off makes the PC feel slower but cooler."),
+        new("Speed", "Video playback", SubMultimedia, new("10778347-1370-4ee0-8bbd-33bdacaade49"),
+            v => v == 0 ? "Saves power" : "Best quality"),
+
+        new("Devices", "Wi-Fi power saving", SubWireless, new("12bbebe6-58d6-4636-95bb-3217ef867c1a"),
+            v => Pick(new[] { "Off (fastest)", "Low", "Medium", "Maximum" }, v)),
+        new("Devices", "USB power saving", SubUsb, new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226"), v => v == 0 ? "Off" : "On"),
+        new("Devices", "PCI Express power saving", SubPci, new("ee12f906-d277-404b-b6da-e5fa1a576df5"),
+            v => Pick(new[] { "Off", "Moderate", "Maximum" }, v)),
+        new("Devices", "Turn off hard disk after", SubDisk, new("6738e2c4-e8a5-4a42-b16a-e040e769756e"), Advice.Duration),
+    };
+
+    public static PowerSnapshot Read()
+    {
+        var errors = new List<string>();
+        var snapshot = new PowerSnapshot();
+
+        // 1. Plugged in, battery %, energy saver on/off.
+        if (Native.GetSystemPowerStatus(out var ps))
+        {
+            bool? pluggedIn = ps.ACLineStatus switch { 0 => false, 1 => true, _ => null };
+            bool noBattery = (ps.BatteryFlag & 128) != 0;
+            snapshot = snapshot with
+            {
+                PluggedIn = pluggedIn,
+                HasBattery = !noBattery,
+                BatteryPercent = ps.BatteryLifePercent <= 100 ? ps.BatteryLifePercent : null,
+                Charging = (ps.BatteryFlag & 8) != 0,
+                TimeLeft = ps.BatteryLifeTime > 0 && pluggedIn == false ? TimeSpan.FromSeconds(ps.BatteryLifeTime) : null,
+                EnergySaverOn = ps.SystemStatusFlag == 1,
+            };
+        }
+        else
+        {
+            errors.Add("Couldn't read battery status.");
+        }
+
+        // 2. Battery rate and capacity (WMI, may be missing on some PCs).
+        try
+        {
+            using var status = new ManagementObjectSearcher(@"root\wmi", "SELECT ChargeRate, DischargeRate, Charging, Discharging FROM BatteryStatus");
+            foreach (ManagementObject o in status.Get())
+            {
+                using (o)
+                {
+                    long charge = Convert.ToInt64(o["ChargeRate"] ?? 0);
+                    long discharge = Convert.ToInt64(o["DischargeRate"] ?? 0);
+                    double? watts = charge > 0 ? charge / 1000.0 : discharge > 0 ? -discharge / 1000.0 : 0;
+                    snapshot = snapshot with { BatteryWatts = watts, Charging = snapshot.Charging || (o["Charging"] as bool? ?? false) };
+                }
+                break;
+            }
+            using var full = new ManagementObjectSearcher(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
+            foreach (ManagementObject o in full.Get())
+            {
+                using (o)
+                {
+                    long mwh = Convert.ToInt64(o["FullChargedCapacity"] ?? 0);
+                    if (mwh > 0) snapshot = snapshot with { FullChargeWh = mwh / 1000.0 };
+                }
+                break;
+            }
+        }
+        catch (Exception)
+        {
+            // Desktops and some laptops don't expose these. Not worth an error line.
+        }
+
+        // 3. Power plan settings, plugged in vs on battery.
+        IntPtr schemePtr = IntPtr.Zero;
+        try
+        {
+            if (Native.PowerGetActiveScheme(IntPtr.Zero, out schemePtr) == 0 && schemePtr != IntPtr.Zero)
+            {
+                Guid scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+                var rows = new List<SettingRow>();
+                foreach (var d in Defs)
+                {
+                    uint? ac = ReadIndex(scheme, d.Sub, d.Setting, ac: true);
+                    uint? dc = ReadIndex(scheme, d.Sub, d.Setting, ac: false);
+                    if (ac is null && dc is null) continue; // setting not present on this PC
+                    rows.Add(new SettingRow(d.Group, d.Name,
+                        ac is null ? "—" : d.Format(ac.Value),
+                        dc is null ? "—" : d.Format(dc.Value),
+                        d.Hint));
+                }
+
+                snapshot = snapshot with
+                {
+                    PowerPlanName = ReadSchemeName(scheme) ?? "Unknown plan",
+                    Settings = rows,
+                    EnergySaverAutoOnBattery = (int?)ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: false),
+                    EnergySaverAutoPluggedIn = (int?)ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: true),
+                    CpuMaxPluggedIn = (int?)ReadIndex(scheme, SubProcessor, CpuMax, ac: true),
+                };
+            }
+            else
+            {
+                errors.Add("Couldn't read the active power plan.");
+            }
+        }
+        finally
+        {
+            if (schemePtr != IntPtr.Zero) Native.LocalFree(schemePtr);
+        }
+
+        // 4. Power mode slider: one value for plugged in, one for battery, and the one in use now.
+        Guid? acOverlay = null, dcOverlay = null;
+        using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", writable: false))
+        {
+            if (key is not null)
+            {
+                acOverlay = ParseGuid(key.GetValue("ActiveOverlayAcPowerScheme") as string) ?? Guid.Empty;
+                dcOverlay = ParseGuid(key.GetValue("ActiveOverlayDcPowerScheme") as string) ?? Guid.Empty;
+            }
+        }
+        Guid? effective = null;
+        try
+        {
+            if (Native.PowerGetEffectiveOverlayScheme(out var eff) == 0) effective = eff;
+        }
+        catch (EntryPointNotFoundException) { }
+        snapshot = snapshot with
+        {
+            ModePluggedIn = Advice.ModeFromOverlay(acOverlay),
+            ModeOnBattery = Advice.ModeFromOverlay(dcOverlay),
+            ModeNow = Advice.ModeFromOverlay(effective ?? (snapshot.PluggedIn == false ? dcOverlay : acOverlay)),
+        };
+
+        // 5. Screen: brightness and refresh rate.
+        try
+        {
+            using var b = new ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
+            int? best = null;
+            foreach (ManagementObject o in b.Get())
+            {
+                using (o)
+                {
+                    int v = Convert.ToInt32(o["CurrentBrightness"]);
+                    best = best is null ? v : Math.Max(best.Value, v);
+                }
+            }
+            if (best is not null) snapshot = snapshot with { BrightnessPercent = best };
+        }
+        catch (Exception) { /* external monitors have no WMI brightness */ }
+
+        (int? now, int? max) = ReadRefresh();
+        snapshot = snapshot with { RefreshHz = now, MaxRefreshHz = max, ReadErrors = errors, ReadAt = DateTime.Now };
+        return snapshot;
+    }
+
+    private static uint? ReadIndex(Guid scheme, Guid sub, Guid setting, bool ac)
+    {
+        uint result = ac
+            ? Native.PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out uint v)
+            : Native.PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out v);
+        return result == 0 ? v : null;
+    }
+
+    private static string? ReadSchemeName(Guid scheme)
+    {
+        uint size = 0;
+        if (Native.PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size) != 0 || size == 0)
+            return null;
+        IntPtr buffer = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            if (Native.PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, buffer, ref size) != 0) return null;
+            return Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static (int? now, int? max) ReadRefresh()
+    {
+        var mode = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
+        if (!Native.EnumDisplaySettings(null, Native.ENUM_CURRENT_SETTINGS, ref mode)) return (null, null);
+        int now = mode.dmDisplayFrequency, w = mode.dmPelsWidth, h = mode.dmPelsHeight;
+
+        int max = now;
+        var probe = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
+        for (int i = 0; Native.EnumDisplaySettings(null, i, ref probe); i++)
+        {
+            if (probe.dmPelsWidth == w && probe.dmPelsHeight == h) max = Math.Max(max, probe.dmDisplayFrequency);
+            if (i > 2000) break;
+        }
+        return (now > 1 ? now : null, max > 1 ? max : null);
+    }
+
+    internal static Guid? ParseGuid(string? s) => Guid.TryParse(s, out var g) ? g : null;
+}
+
+internal static class Native
+{
+    public const int ENUM_CURRENT_SETTINGS = -1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr LocalFree(IntPtr mem);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadACValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, out uint value);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadDCValueIndex(IntPtr rootPowerKey, ref Guid schemeGuid, ref Guid subGroupGuid, ref Guid settingGuid, out uint value);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadFriendlyName(IntPtr rootPowerKey, ref Guid schemeGuid, IntPtr subGroupGuid, IntPtr settingGuid, IntPtr buffer, ref uint bufferSize);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerGetEffectiveOverlayScheme(out Guid effectiveOverlayGuid);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool EnumDisplaySettings(string? deviceName, int modeNum, ref DEVMODE devMode);
+}

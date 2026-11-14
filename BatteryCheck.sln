@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{EF30042A-32CC-431A-965A-BC65F4CFF15C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BatteryCheck", "src\BatteryCheck\BatteryCheck.csproj", "{552F4D8E-1897-40AF-A54F-81E1E2D620A4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{C3E55C64-1417-4E31-BB9C-4DA59FB761ED}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BatteryCheck.Tests", "tests\BatteryCheck.Tests\BatteryCheck.Tests.csproj", "{0A480AFE-6174-4502-BC07-6B3660E1425E}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{552F4D8E-1897-40AF-A54F-81E1E2D620A4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{552F4D8E-1897-40AF-A54F-81E1E2D620A4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{552F4D8E-1897-40AF-A54F-81E1E2D620A4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{552F4D8E-1897-40AF-A54F-81E1E2D620A4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0A480AFE-6174-4502-BC07-6B3660E1425E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0A480AFE-6174-4502-BC07-6B3660E1425E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0A480AFE-6174-4502-BC07-6B3660E1425E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0A480AFE-6174-4502-BC07-6B3660E1425E}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{552F4D8E-1897-40AF-A54F-81E1E2D620A4} = {EF30042A-32CC-431A-965A-BC65F4CFF15C}
+		{0A480AFE-6174-4502-BC07-6B3660E1425E} = {C3E55C64-1417-4E31-BB9C-4DA59FB761ED}
+	EndGlobalSection
+EndGlobal
