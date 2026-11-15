@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -17,7 +17,11 @@ namespace BatteryCheck;
 
 public partial class MainWindow : Window
 {
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    // Every 5 seconds while the window is open; every 30 while it's only in the tray,
+    // where a plug/unplug still triggers an instant re-read.
+    private static readonly TimeSpan VisibleInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan HiddenInterval = TimeSpan.FromSeconds(30);
+    private readonly DispatcherTimer _timer = new() { Interval = VisibleInterval };
     private readonly Reminder _reminder = new();
     private readonly TrayIcon _tray = new();
     private PowerSnapshot? _last;
@@ -40,13 +44,22 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => ApplyTitleBarTheme(App.IsDark);
         SizeChanged += (_, _) => TilesGrid.Columns = ActualWidth > 780 ? 3 : 2;
         Loaded += async (_, _) => await RefreshAsync();
+        IsVisibleChanged += (_, _) => _timer.Interval = IsVisible ? VisibleInterval : HiddenInterval;
+        if (startHidden) _timer.Interval = HiddenInterval;
         if (startHidden) _ = RefreshAsync();
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        // Plugging in / unplugging: re-read straight away instead of waiting for the timer.
-        Dispatcher.InvokeAsync(async () => await RefreshAsync());
+        // Going to sleep: nothing to read.
+        if (e.Mode == PowerModes.Suspend) return;
+        Dispatcher.InvokeAsync(async () =>
+        {
+            // After waking, give Windows the same grace period as after plugging in.
+            if (e.Mode == PowerModes.Resume) _reminder.Reset();
+            // Plugging in / unplugging: re-read straight away instead of waiting for the timer.
+            await RefreshAsync();
+        });
     }
 
     public void ShowFromTray()
@@ -57,8 +70,10 @@ public partial class MainWindow : Window
         _ = RefreshAsync();
     }
 
-    private void Quit()
+    /// <summary>Removes the tray icon and exits. Also used when Windows signs out or shuts down.</summary>
+    internal void Quit()
     {
+        if (_quitting) return;
         _quitting = true;
         _timer.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -86,39 +101,52 @@ public partial class MainWindow : Window
 
     private async Task RefreshAsync()
     {
-        if (_reading) return;
+        if (_reading || _quitting) return;
         _reading = true;
+        // Only the window shows the screen and capacity tiles, so skip those reads while hidden.
+        bool full = IsVisible;
+        bool again = false;
         try
         {
-            var snapshot = await Task.Run(PowerReader.Read);
-            _last = snapshot;
+            var snapshot = await Task.Run(() => PowerReader.Read(full));
+            if (_quitting) return;
             var alerts = Advice.Evaluate(snapshot);
-            Render(snapshot, alerts);
+            if (full)
+            {
+                _last = snapshot;
+                Render(snapshot, alerts);
+            }
+            else
+            {
+                // The window opened while a tray-only read was running: read again in full.
+                again = IsVisible;
+            }
 
             bool warn = alerts.Any(a => a.Level == AlertLevel.Warning);
             _tray.SetState(warn, snapshot.BatteryPercent, TrayText(snapshot, alerts));
 
             if (RemindCheck.IsChecked == true)
             {
-                foreach (var due in _reminder.Update(alerts, DateTime.Now))
+                foreach (var due in _reminder.Update(alerts, DateTime.UtcNow))
                     _tray.Notify(due.Title, due.Detail);
             }
         }
         catch (Exception ex)
         {
-            UpdatedText.Text = "Couldn't read settings: " + ex.Message;
+            if (!_quitting) UpdatedText.Text = "Couldn't read settings: " + ex.Message;
         }
         finally
         {
             _reading = false;
         }
+        if (again) await RefreshAsync();
     }
 
     private static string TrayText(PowerSnapshot s, IReadOnlyList<Alert> alerts)
     {
         var warn = alerts.FirstOrDefault(a => a.Level == AlertLevel.Warning);
         if (warn is not null) return warn.Title;
-        string where = s.PluggedIn == false ? "On battery" : "Plugged in";
+        string where = s.PluggedIn switch { true => "Plugged in", false => "On battery", _ => "Power source unknown" };
         string saver = s.EnergySaverOn ? "saver on" : "saver off";
         return s.BatteryPercent is int p ? $"{where} · {p}% · {saver}" : $"{where} · {saver}";
     }
@@ -192,7 +220,7 @@ public partial class MainWindow : Window
         TilesGrid.Children.Clear();
 
         Tile("Power source", s.PluggedIn switch { true => "Plugged in", false => "Battery", _ => "Unknown" },
-            s.PluggedIn == true ? "Using the charger" : "Unplugged");
+            s.PluggedIn switch { true => "Using the charger", false => "Unplugged", _ => "Windows didn't say" });
 
         if (s.HasBattery)
         {
@@ -200,7 +228,8 @@ public partial class MainWindow : Window
             {
                 > 0.05 => $"Charging at {s.BatteryWatts:0.0} W",
                 < -0.05 => $"Using {-s.BatteryWatts:0.0} W",
-                _ => s.PluggedIn == true ? "Holding (not charging)" : "",
+                null => s.Charging ? "Charging" : "",
+                _ => s.PluggedIn == true && !s.Charging ? "Holding (not charging)" : "",
             };
             if (s.FullChargeWh is double wh) detail += (detail.Length > 0 ? " · " : "") + $"{wh:0.#} Wh when full";
             Tile("Battery", s.BatteryPercent is int p ? $"{p}%" : "—", detail);
@@ -247,9 +276,12 @@ public partial class MainWindow : Window
         var rows = s.Settings.Where(r => showAll || r.ChangesWhenUnplugged).ToList();
         int changing = s.Settings.Count(r => r.ChangesWhenUnplugged);
 
+        bool modeChanges = s.ModePluggedIn != s.ModeOnBattery;
         TableIntro.Text = changing == 0
-            ? "None of the power plan settings below differ between plugged in and battery."
-            : $"{changing} power plan setting{(changing == 1 ? "" : "s")} switch{(changing == 1 ? "es" : "")} when you unplug, plus the power mode above. The highlighted column is the one in use now.";
+            ? (modeChanges
+                ? "Only the power mode changes when you unplug. The highlighted column is the one in use now."
+                : "Nothing below differs between plugged in and battery.")
+            : $"{changing} power plan setting{(changing == 1 ? "" : "s")} switch{(changing == 1 ? "es" : "")} when you unplug{(modeChanges ? ", plus the power mode" : "")}. The highlighted column is the one in use now.";
 
         var g = SettingsTable;
         g.Children.Clear();
@@ -386,7 +418,15 @@ public partial class MainWindow : Window
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
         // Only opens the Settings page; the user makes any change themselves.
-        Process.Start(new ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true });
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Couldn't open Settings: " + ex.Message + "\n\nOpen it yourself: Settings > System > Power & battery.",
+                "Battery Check", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
@@ -396,7 +436,8 @@ public partial class MainWindow : Window
         if (_last is not null) RenderTable(_last);
     }
 
-    private void Remind_Changed(object sender, RoutedEventArgs e) { }
+    // Turning reminders back on starts the grace period over instead of popping up at once.
+    private void Remind_Changed(object sender, RoutedEventArgs e) => _reminder.Reset();
 
     // ---------------- dark title bar ----------------
 

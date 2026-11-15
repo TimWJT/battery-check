@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace BatteryCheck.Core;
@@ -89,6 +89,7 @@ public static class Advice
         PowerMode.BestPowerEfficiency => "Best power efficiency",
         PowerMode.Balanced => "Balanced",
         PowerMode.BestPerformance => "Best performance",
+        PowerMode.NotUsed => "Not used by this plan",
         _ => "Unknown",
     };
 

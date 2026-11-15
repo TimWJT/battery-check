@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -16,6 +16,13 @@ public sealed class Reminder
 
     private readonly Dictionary<string, DateTime> _firstSeen = new();
     private readonly Dictionary<string, DateTime> _lastShown = new();
+
+    /// <summary>Forgets everything seen so far, so the grace period starts over.</summary>
+    public void Reset()
+    {
+        _firstSeen.Clear();
+        _lastShown.Clear();
+    }
 
     /// <summary>Returns the alerts that should pop up now (usually none).</summary>
     public IReadOnlyList<Alert> Update(IEnumerable<Alert> alerts, DateTime now)

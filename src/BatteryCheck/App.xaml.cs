@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -12,6 +12,7 @@ public partial class App : Application
     private const string InstanceName = "BatteryCheck.TimWJT.SingleInstance";
     private Mutex? _mutex;
     private EventWaitHandle? _showSignal;
+    private UserPreferenceChangedEventHandler? _themeHandler;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -27,10 +28,13 @@ public partial class App : Application
 
         base.OnStartup(e);
         ApplyTheme();
-        SystemEvents.UserPreferenceChanged += (_, args) =>
+        _themeHandler = (_, args) =>
         {
-            if (args.Category == UserPreferenceCategory.General) Dispatcher.Invoke(ApplyTheme);
+            if (args.Category == UserPreferenceCategory.General) Dispatcher.BeginInvoke(ApplyTheme);
         };
+        SystemEvents.UserPreferenceChanged += _themeHandler;
+        // Sign-out or shutdown: remove the tray icon and exit instead of hiding to the tray.
+        SessionEnding += (_, _) => (MainWindow as MainWindow)?.Quit();
 
         bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
         var window = new MainWindow(startHidden);
@@ -39,14 +43,20 @@ public partial class App : Application
 
         var listener = new Thread(() =>
         {
-            while (_showSignal.WaitOne())
-                Dispatcher.Invoke(window.ShowFromTray);
+            try
+            {
+                while (_showSignal.WaitOne())
+                    Dispatcher.BeginInvoke(window.ShowFromTray);
+            }
+            catch (ObjectDisposedException) { } // exiting
         }) { IsBackground = true, Name = "show-signal" };
         listener.Start();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_themeHandler is not null) SystemEvents.UserPreferenceChanged -= _themeHandler;
+        _showSignal?.Dispose();
         _mutex?.Dispose();
         base.OnExit(e);
     }

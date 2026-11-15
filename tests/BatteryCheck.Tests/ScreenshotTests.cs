@@ -52,7 +52,8 @@ public class ScreenshotTests
                 };
                 timer.Start();
                 Dispatcher.PushFrame(frame);
-                Environment.Exit(0); // tray icon + app objects: simplest clean exit for this one-off
+                w.Quit(); // removes the tray icon
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
             }
             catch (Exception ex) { error = ex; }
         });

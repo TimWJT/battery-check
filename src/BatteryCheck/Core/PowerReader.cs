@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Management;
@@ -71,7 +71,17 @@ public static class PowerReader
         new("Devices", "Turn off hard disk after", SubDisk, new("6738e2c4-e8a5-4a42-b16a-e040e769756e"), Advice.Duration),
     };
 
-    public static PowerSnapshot Read()
+    /// <summary>Highest believable battery charge/discharge rate, in mW. Anything above is a
+    /// driver's "unknown" sentinel (0xFFFFFFFF, 0x80000000) rather than a real reading.</summary>
+    internal const long MaxPlausibleRateMw = 500_000;
+
+    private static readonly Guid BalancedPlan = new("381b4222-f694-41f0-9685-ff5bb260df2e");
+
+    public static PowerSnapshot Read() => Read(full: true);
+
+    /// <param name="full">False skips the screen and capacity reads, which only the
+    /// visible window shows; the tray icon and reminders don't need them.</param>
+    public static PowerSnapshot Read(bool full)
     {
         var errors = new List<string>();
         var snapshot = new PowerSnapshot();
@@ -86,7 +96,7 @@ public static class PowerReader
                 PluggedIn = pluggedIn,
                 HasBattery = !noBattery,
                 BatteryPercent = ps.BatteryLifePercent <= 100 ? ps.BatteryLifePercent : null,
-                Charging = (ps.BatteryFlag & 8) != 0,
+                Charging = ps.BatteryFlag != 255 && (ps.BatteryFlag & 8) != 0, // 255 = status unknown
                 TimeLeft = ps.BatteryLifeTime > 0 && pluggedIn == false ? TimeSpan.FromSeconds(ps.BatteryLifeTime) : null,
                 EnergySaverOn = ps.SystemStatusFlag == 1,
             };
@@ -99,27 +109,42 @@ public static class PowerReader
         // 2. Battery rate and capacity (WMI, may be missing on some PCs).
         try
         {
-            using var status = new ManagementObjectSearcher(@"root\wmi", "SELECT ChargeRate, DischargeRate, Charging, Discharging FROM BatteryStatus");
-            foreach (ManagementObject o in status.Get())
+            var rates = new List<(long charge, long discharge, bool charging)>();
+            using (var status = new ManagementObjectSearcher(@"root\wmi", "SELECT ChargeRate, DischargeRate, Charging, Discharging FROM BatteryStatus"))
+            using (var results = status.Get())
             {
-                using (o)
+                foreach (ManagementObject o in results)
                 {
-                    long charge = Convert.ToInt64(o["ChargeRate"] ?? 0);
-                    long discharge = Convert.ToInt64(o["DischargeRate"] ?? 0);
-                    double? watts = charge > 0 ? charge / 1000.0 : discharge > 0 ? -discharge / 1000.0 : 0;
-                    snapshot = snapshot with { BatteryWatts = watts, Charging = snapshot.Charging || (o["Charging"] as bool? ?? false) };
+                    using (o)
+                    {
+                        rates.Add((Convert.ToInt64(o["ChargeRate"] ?? 0L), Convert.ToInt64(o["DischargeRate"] ?? 0L),
+                            o["Charging"] as bool? ?? false));
+                    }
                 }
-                break;
             }
-            using var full = new ManagementObjectSearcher(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
-            foreach (ManagementObject o in full.Get())
+            if (rates.Count > 0)
             {
-                using (o)
+                snapshot = snapshot with
                 {
-                    long mwh = Convert.ToInt64(o["FullChargedCapacity"] ?? 0);
-                    if (mwh > 0) snapshot = snapshot with { FullChargeWh = mwh / 1000.0 };
+                    BatteryWatts = CombinedWatts(rates.Select(r => (r.charge, r.discharge))),
+                    Charging = snapshot.Charging || rates.Any(r => r.charging),
+                };
+            }
+
+            if (full)
+            {
+                long totalMwh = 0;
+                using var cap = new ManagementObjectSearcher(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
+                using var capResults = cap.Get();
+                foreach (ManagementObject o in capResults)
+                {
+                    using (o)
+                    {
+                        long mwh = Convert.ToInt64(o["FullChargedCapacity"] ?? 0L);
+                        if (mwh > 0 && mwh < 10_000_000) totalMwh += mwh;
+                    }
                 }
-                break;
+                if (totalMwh > 0) snapshot = snapshot with { FullChargeWh = totalMwh / 1000.0 };
             }
         }
         catch (Exception)
@@ -129,11 +154,13 @@ public static class PowerReader
 
         // 3. Power plan settings, plugged in vs on battery.
         IntPtr schemePtr = IntPtr.Zero;
+        Guid? activeScheme = null;
         try
         {
             if (Native.PowerGetActiveScheme(IntPtr.Zero, out schemePtr) == 0 && schemePtr != IntPtr.Zero)
             {
                 Guid scheme = Marshal.PtrToStructure<Guid>(schemePtr);
+                activeScheme = scheme;
                 var rows = new List<SettingRow>();
                 foreach (var d in Defs)
                 {
@@ -150,9 +177,9 @@ public static class PowerReader
                 {
                     PowerPlanName = ReadSchemeName(scheme) ?? "Unknown plan",
                     Settings = rows,
-                    EnergySaverAutoOnBattery = (int?)ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: false),
-                    EnergySaverAutoPluggedIn = (int?)ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: true),
-                    CpuMaxPluggedIn = (int?)ReadIndex(scheme, SubProcessor, CpuMax, ac: true),
+                    EnergySaverAutoOnBattery = Percent(ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: false)),
+                    EnergySaverAutoPluggedIn = Percent(ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: true)),
+                    CpuMaxPluggedIn = Percent(ReadIndex(scheme, SubProcessor, CpuMax, ac: true)),
                 };
             }
             else
@@ -181,19 +208,28 @@ public static class PowerReader
             if (Native.PowerGetEffectiveOverlayScheme(out var eff) == 0) effective = eff;
         }
         catch (EntryPointNotFoundException) { }
-        snapshot = snapshot with
-        {
-            ModePluggedIn = Advice.ModeFromOverlay(acOverlay),
-            ModeOnBattery = Advice.ModeFromOverlay(dcOverlay),
-            ModeNow = Advice.ModeFromOverlay(effective ?? (snapshot.PluggedIn == false ? dcOverlay : acOverlay)),
-        };
+        // Windows 11 only applies the power mode slider on the Balanced plan. Under any other
+        // plan the stored slider values are leftovers, so don't report (or warn about) them.
+        snapshot = activeScheme is Guid plan && plan != BalancedPlan
+            ? snapshot with { ModePluggedIn = PowerMode.NotUsed, ModeOnBattery = PowerMode.NotUsed, ModeNow = PowerMode.NotUsed }
+            : snapshot with
+            {
+                ModePluggedIn = Advice.ModeFromOverlay(acOverlay),
+                ModeOnBattery = Advice.ModeFromOverlay(dcOverlay),
+                ModeNow = Advice.ModeFromOverlay(effective ?? (snapshot.PluggedIn == false ? dcOverlay : acOverlay)),
+            };
 
-        // 5. Screen: brightness and refresh rate.
+        // 5. Screen: brightness and refresh rate (window only).
+        if (!full)
+        {
+            return snapshot with { ReadErrors = errors, ReadAt = DateTime.Now };
+        }
         try
         {
-            using var b = new ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
+            using var b = new ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE");
+            using var bResults = b.Get();
             int? best = null;
-            foreach (ManagementObject o in b.Get())
+            foreach (ManagementObject o in bResults)
             {
                 using (o)
                 {
@@ -250,6 +286,27 @@ public static class PowerReader
         }
         return (now > 1 ? now : null, max > 1 ? max : null);
     }
+
+    /// <summary>Combines every battery's rate into watts: positive = charging, negative = draining.
+    /// Rates the driver marks unknown are skipped; null when no battery gave a usable rate.</summary>
+    internal static double? CombinedWatts(IEnumerable<(long chargeMw, long dischargeMw)> batteries)
+    {
+        long net = 0;
+        bool any = false;
+        foreach (var (charge, discharge) in batteries)
+        {
+            bool chargeOk = charge >= 0 && charge <= MaxPlausibleRateMw;
+            bool dischargeOk = discharge >= 0 && discharge <= MaxPlausibleRateMw;
+            if (!chargeOk && !dischargeOk) continue;
+            any = true;
+            if (chargeOk && charge > 0) net += charge;
+            else if (dischargeOk && discharge > 0) net -= discharge;
+        }
+        return any ? net / 1000.0 : null;
+    }
+
+    /// <summary>A power setting percentage, or null when the stored value isn't one (e.g. 0xFFFFFFFF).</summary>
+    internal static int? Percent(uint? v) => v is uint x && x <= 100 ? (int)x : null;
 
     internal static Guid? ParseGuid(string? s) => Guid.TryParse(s, out var g) ? g : null;
 }

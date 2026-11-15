@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -12,6 +12,8 @@ internal sealed class TrayIcon : IDisposable
     private readonly Forms.NotifyIcon _icon;
     private Icon? _current;
     private string _key = "";
+    private string _tooltip = "";
+    private bool _disposed;
 
     public event Action? OpenRequested;
     public event Action? QuitRequested;
@@ -36,7 +38,13 @@ internal sealed class TrayIcon : IDisposable
 
     public void SetState(bool warning, int? percent, string tooltip)
     {
-        _icon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
+        if (_disposed) return;
+        string text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
+        if (text != _tooltip)
+        {
+            _tooltip = text;
+            _icon.Text = text;
+        }
         string key = $"{warning}|{percent / 10}";
         if (key == _key) return;
         _key = key;
@@ -49,6 +57,7 @@ internal sealed class TrayIcon : IDisposable
 
     public void Notify(string title, string text)
     {
+        if (_disposed) return;
         _icon.BalloonTipTitle = title;
         _icon.BalloonTipText = text;
         _icon.BalloonTipIcon = Forms.ToolTipIcon.Warning;
@@ -57,6 +66,7 @@ internal sealed class TrayIcon : IDisposable
 
     public void NotifyInfo(string title, string text)
     {
+        if (_disposed) return;
         _icon.BalloonTipTitle = title;
         _icon.BalloonTipText = text;
         _icon.BalloonTipIcon = Forms.ToolTipIcon.Info;
@@ -87,7 +97,8 @@ internal sealed class TrayIcon : IDisposable
         IntPtr h = bmp.GetHicon();
         try
         {
-            return (Icon)Icon.FromHandle(h).Clone();
+            using var temp = Icon.FromHandle(h);
+            return (Icon)temp.Clone();
         }
         finally
         {
@@ -100,8 +111,12 @@ internal sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _icon.Visible = false;
+        var menu = _icon.ContextMenuStrip;
         _icon.Dispose();
+        menu?.Dispose();
         _current?.Dispose();
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace BatteryCheck.Core;
@@ -10,6 +10,8 @@ public enum PowerMode
     BestPowerEfficiency,
     Balanced,
     BestPerformance,
+    /// <summary>The active power plan isn't Balanced, so Windows doesn't use the slider.</summary>
+    NotUsed,
 }
 
 /// <summary>One power setting, with its plugged-in and on-battery values already turned into words.</summary>

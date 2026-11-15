@@ -37,9 +37,9 @@ The app never edits your startup list itself. To have it start hidden in the tra
 
 ## How it stays read-only
 
-It uses only Windows *read* calls: `GetSystemPowerStatus`, `PowerGetActiveScheme`, `PowerReadACValueIndex` / `PowerReadDCValueIndex`, `PowerGetEffectiveOverlayScheme`, `EnumDisplaySettings`, WMI queries, and registry keys opened without write access. It runs as a normal user (never asks for admin) and writes no files. The only thing it launches is the Settings page, when you click **Open power settings**.
+It uses only Windows *read* calls: `GetSystemPowerStatus`, `PowerGetActiveScheme`, `PowerReadACValueIndex` / `PowerReadDCValueIndex`, `PowerGetEffectiveOverlayScheme`, `EnumDisplaySettings`, WMI queries, and registry keys opened without write access. It runs as a normal user (never asks for admin) and writes no files of its own. (Like any single-file .NET app, `BatteryCheck.exe` unpacks a few runtime DLLs to `%TEMP%\.net\` the first time it runs.) The only thing it launches is the Settings page, when you click **Open power settings**.
 
-`tests/ReadOnlyTests.cs` scans the source and fails the build if any write API (`PowerWrite…`, `PowerSetActive…`, registry `SetValue`, `powercfg`, WMI method calls, file writes) ever appears.
+`tests/BatteryCheck.Tests/ReadOnlyTests.cs` scans the source and fails the build if any write API (`PowerWrite…`, `PowerSetActive…`, registry `SetValue`, `powercfg`, WMI method calls, file writes) ever appears.
 
 ## Limits
 
@@ -56,7 +56,7 @@ dotnet test
 ```
 
 ```bash
-dotnet publish src/BatteryCheck/BatteryCheck.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+dotnet publish src/BatteryCheck/BatteryCheck.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
 ```
 
 Regenerate the README screenshot with `$env:SCREENSHOT_DIR="docs"; dotnet test --filter Screenshot`. Regenerate the icon with `tools/make-icon.ps1`.

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -10,17 +10,20 @@
     <AssemblyName>BatteryCheck</AssemblyName>
     <RootNamespace>BatteryCheck</RootNamespace>
     <Product>Battery Check</Product>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>TimWJT</Authors>
     <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <!-- WPF reads DPI awareness from app.manifest; the WinForms-only warning doesn't apply. -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BatteryCheck.Tests" />
   </ItemGroup>
 
   <ItemGroup>
