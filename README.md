@@ -12,7 +12,9 @@ When a laptop goes on battery, Windows quietly switches a handful of things: ene
 
 ## Download
 
-Get **`BatteryCheck.exe`** from the [latest release](https://github.com/TimWJT/battery-check/releases/latest) and double-click it. No install. Windows 10 or 11.
+### [⬇️ Download Battery Check for Windows](https://github.com/TimWJT/battery-check/releases/latest/download/BatteryCheck.exe)
+
+**Recommended for most people.** Nothing to install: double-click the file once it has downloaded. Windows 10 or 11.
 
 The exe isn't code-signed, so the first time Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
 

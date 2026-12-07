@@ -68,12 +68,14 @@ jobs:
             publish/BatteryCheck.exe
             publish/BatteryCheck.exe.sha256
           body: |
-            ## Download
+            ## ⬇️ [Download Battery Check for Windows](https://github.com/TimWJT/battery-check/releases/download/${{ github.ref_name }}/BatteryCheck.exe)
 
-            Download **`BatteryCheck.exe`** from **Assets** below and double-click it. No install needed.
+            **Recommended for most people.** Nothing to install: just open the file once it has downloaded.
 
             **First launch:** the app is free and not code-signed, so Windows may say "Windows protected your PC".
             Click **More info**, then **Run anyway**.
+
+            The `.sha256` file is only for checking the download is genuine; you don't need it.
 
             ## What it does
 
