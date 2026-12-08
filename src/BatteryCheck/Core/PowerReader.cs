@@ -90,13 +90,13 @@ public static class PowerReader
         if (Native.GetSystemPowerStatus(out var ps))
         {
             bool? pluggedIn = ps.ACLineStatus switch { 0 => false, 1 => true, _ => null };
-            bool noBattery = (ps.BatteryFlag & 128) != 0;
+            var (hasBattery, charging) = BatteryFlags(ps.BatteryFlag);
             snapshot = snapshot with
             {
                 PluggedIn = pluggedIn,
-                HasBattery = !noBattery,
+                HasBattery = hasBattery,
                 BatteryPercent = ps.BatteryLifePercent <= 100 ? ps.BatteryLifePercent : null,
-                Charging = ps.BatteryFlag != 255 && (ps.BatteryFlag & 8) != 0, // 255 = status unknown
+                Charging = charging,
                 TimeLeft = ps.BatteryLifeTime > 0 && pluggedIn == false ? TimeSpan.FromSeconds(ps.BatteryLifeTime) : null,
                 EnergySaverOn = ps.SystemStatusFlag == 1,
             };
@@ -271,21 +271,43 @@ public static class PowerReader
         }
     }
 
+    // The list of display modes only changes with the screen, so the fastest rate for a
+    // resolution is worked out once instead of walking every mode on each 5-second read.
+    private static readonly object RefreshLock = new();
+    private static (int w, int h, int max)? _maxRefreshCache;
+
     private static (int? now, int? max) ReadRefresh()
     {
         var mode = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
         if (!Native.EnumDisplaySettings(null, Native.ENUM_CURRENT_SETTINGS, ref mode)) return (null, null);
         int now = mode.dmDisplayFrequency, w = mode.dmPelsWidth, h = mode.dmPelsHeight;
 
-        int max = now;
-        var probe = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
-        for (int i = 0; Native.EnumDisplaySettings(null, i, ref probe); i++)
+        int max;
+        lock (RefreshLock)
         {
-            if (probe.dmPelsWidth == w && probe.dmPelsHeight == h) max = Math.Max(max, probe.dmDisplayFrequency);
-            if (i > 2000) break;
+            if (_maxRefreshCache is (int cw, int ch, int cmax) && cw == w && ch == h)
+            {
+                max = cmax;
+            }
+            else
+            {
+                max = 0;
+                var probe = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
+                for (int i = 0; i <= 2000 && Native.EnumDisplaySettings(null, i, ref probe); i++)
+                {
+                    if (probe.dmPelsWidth == w && probe.dmPelsHeight == h) max = Math.Max(max, probe.dmDisplayFrequency);
+                }
+                _maxRefreshCache = (w, h, max);
+            }
         }
+        max = Math.Max(max, now);
         return (now > 1 ? now : null, max > 1 ? max : null);
     }
+
+    /// <summary>Reads GetSystemPowerStatus' BatteryFlag. 255 means Windows doesn't know, so it's
+    /// treated as "has a battery, not known to be charging" rather than "no battery".</summary>
+    internal static (bool hasBattery, bool charging) BatteryFlags(byte flag) =>
+        flag == 255 ? (true, false) : ((flag & 128) == 0, (flag & 8) != 0);
 
     /// <summary>Combines every battery's rate into watts: positive = charging, negative = draining.
     /// Rates the driver marks unknown are skipped; null when no battery gave a usable rate.</summary>

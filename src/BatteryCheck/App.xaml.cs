@@ -16,12 +16,15 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Only one copy runs. A second launch just brings the first window forward.
+        bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+
+        // Only one copy runs. A second launch just brings the first window forward
+        // (unless it was a --tray start, such as a second startup shortcut: then it stays quiet).
         _mutex = new Mutex(true, InstanceName, out bool first);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
         if (!first)
         {
-            _showSignal.Set();
+            if (!startHidden) _showSignal.Set();
             Shutdown();
             return;
         }
@@ -36,7 +39,6 @@ public partial class App : Application
         // Sign-out or shutdown: remove the tray icon and exit instead of hiding to the tray.
         SessionEnding += (_, _) => (MainWindow as MainWindow)?.Quit();
 
-        bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
         var window = new MainWindow(startHidden);
         MainWindow = window;
         if (!startHidden) window.Show();

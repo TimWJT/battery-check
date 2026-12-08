@@ -1,4 +1,4 @@
-# Battery Check
+﻿# Battery Check
 
 A small Windows app that tells you what your power and battery settings are doing **right now**, and reminds you when your PC is stuck in power-saving while it's plugged in.
 
@@ -27,7 +27,7 @@ The exe isn't code-signed, so the first time Windows may say "Windows protected 
 | **What changes when you unplug** | Every power plan setting that differs between plugged in and battery, side by side, with the column in use highlighted. Tick **Show settings that stay the same** for the full list. |
 | **Reminder** | Keeps running in the tray (battery icon by the clock, green or amber). If you're plugged in and energy saver is still on after 20 seconds, it pops up a notification, then again every 30 minutes until it's off. Untick the box at the bottom to make closing the window quit instead. |
 
-It re-reads every 5 seconds and straight away when you plug in or unplug.
+It re-reads every 5 seconds while the window is open (every 30 seconds in the tray) and straight away when you plug in or unplug.
 
 ## Start it with Windows (optional)
 

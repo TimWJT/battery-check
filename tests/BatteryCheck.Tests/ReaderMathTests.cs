@@ -15,6 +15,15 @@ public class ReaderMathTests
     }
 
     [Fact]
+    public void Battery_flag_unknown_is_not_no_battery()
+    {
+        Assert.Equal((true, false), PowerReader.BatteryFlags(255)); // Windows doesn't know
+        Assert.Equal((false, false), PowerReader.BatteryFlags(128)); // no battery
+        Assert.Equal((true, true), PowerReader.BatteryFlags(8 | 1)); // high + charging
+        Assert.Equal((true, false), PowerReader.BatteryFlags(1));
+    }
+
+    [Fact]
     public void Two_batteries_add_up()
     {
         Assert.Equal(-20.0, PowerReader.CombinedWatts(new[] { (0L, 12_000L), (0L, 8_000L) }));

@@ -24,6 +24,9 @@ public class ReadOnlyTests
         @"\bSetSuspendState\b", @"\bSetThreadExecutionState\b", @"\bSetValue\s*\(", @"\bCreateSubKey\b", @"\bDeleteSubKey\w*",
         @"\bDeleteValue\b", @"writable:\s*true", @"\bInvokeMethod\b", @"\.Put\s*\(", @"powercfg", @"\bRegistryKeyPermissionCheck\.ReadWrite",
         @"\bFile\.Write\w*", @"\bFile\.Create\b", @"\bFile\.Delete\b", @"\bStreamWriter\b",
+        @"\bFile\.Append\w*", @"\bFile\.(Copy|Move|Replace|Open|OpenWrite)\b", @"\bFileStream\b",
+        @"\bDirectory\.(CreateDirectory|Delete|Move)\b", @"\bChangeDisplaySettings\w*", @"\bSetSystemPowerState\b",
+        @"\bWmiSetBrightness\b", @"\bSystemParametersInfo\b",
     };
 
     [Fact]
@@ -49,7 +52,7 @@ public class ReadOnlyTests
     {
         var starts = Directory.EnumerateFiles(SrcDir(), "*.cs", SearchOption.AllDirectories)
             .SelectMany(File.ReadAllLines)
-            .Where(l => l.Contains("Process.Start"))
+            .Where(l => l.Contains("Process.Start") || l.Contains("ProcessStartInfo") || l.Contains("new Process"))
             .ToList();
         Assert.All(starts, l => Assert.Contains("\"ms-settings:", l));
     }

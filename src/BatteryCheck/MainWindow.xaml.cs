@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _toldAboutTray = startHidden;
+        FitToScreen();
 
         _tray.OpenRequested += ShowFromTray;
         _tray.QuitRequested += Quit;
@@ -47,6 +48,16 @@ public partial class MainWindow : Window
         IsVisibleChanged += (_, _) => _timer.Interval = IsVisible ? VisibleInterval : HiddenInterval;
         if (startHidden) _timer.Interval = HiddenInterval;
         if (startHidden) _ = RefreshAsync();
+    }
+
+    /// <summary>On small or zoomed-in laptop screens the default 860x900 window is taller than
+    /// the screen, and centring it pushes the title bar off the top. Shrink it to fit instead.</summary>
+    private void FitToScreen()
+    {
+        var area = SystemParameters.WorkArea;
+        if (area.Width <= 0 || area.Height <= 0) return;
+        Width = Math.Max(MinWidth, Math.Min(Width, area.Width - 20));
+        Height = Math.Max(MinHeight, Math.Min(Height, area.Height - 20));
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -172,7 +183,7 @@ public partial class MainWindow : Window
         RenderTable(s);
         RenderExplainer(s);
 
-        UpdatedText.Text = $"Updated {s.ReadAt:h:mm:ss tt}. Checks again every 5 seconds and the moment you plug in or unplug."
+        UpdatedText.Text = $"Updated {s.ReadAt:h:mm:ss tt}. Checks again every 5 seconds (30 in the tray) and the moment you plug in or unplug."
             + (s.ReadErrors.Count > 0 ? "  " + string.Join(" ", s.ReadErrors) : "");
     }
 
