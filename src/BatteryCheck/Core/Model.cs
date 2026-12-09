@@ -47,6 +47,18 @@ public sealed record PowerSnapshot
 
     public int? CpuMaxPluggedIn { get; init; }
 
+    // Raw plugged-in values of settings that can hold back performance (null = not on this PC).
+    /// <summary>Processor boost: 0 off, 1 on, 2 aggressive, 3/4/6 efficient modes, 5 aggressive at guaranteed.</summary>
+    public uint? BoostPluggedIn { get; init; }
+    /// <summary>Intel graphics power plan: 0 maximum battery life, 1 balanced, 2 maximum performance.</summary>
+    public uint? IntelGraphicsPluggedIn { get; init; }
+    /// <summary>PCI Express link state power management: 0 off, 1 moderate, 2 maximum.</summary>
+    public uint? PciePluggedIn { get; init; }
+    /// <summary>Wi-Fi power saving: 0 off, 1 low, 2 medium, 3 maximum.</summary>
+    public uint? WifiPluggedIn { get; init; }
+    /// <summary>When playing video: 0 best quality, 1 balanced, 2 save power.</summary>
+    public uint? VideoPluggedIn { get; init; }
+
     public int? BrightnessPercent { get; init; }
     public int? RefreshHz { get; init; }
     public int? MaxRefreshHz { get; init; }

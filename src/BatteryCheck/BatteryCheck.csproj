@@ -10,7 +10,7 @@
     <AssemblyName>BatteryCheck</AssemblyName>
     <RootNamespace>BatteryCheck</RootNamespace>
     <Product>Battery Check</Product>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Authors>TimWJT</Authors>
     <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>

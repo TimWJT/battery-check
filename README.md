@@ -22,10 +22,10 @@ The exe isn't code-signed, so the first time Windows may say "Windows protected 
 
 | | |
 |---|---|
-| **Alerts** | A yellow warning when you're plugged in but energy saver is still on, the plugged-in power mode is set to "Best power efficiency", "Always use energy saver" is on, or the processor is capped below 100%. Green when all is normal. |
+| **Alerts** | When you're plugged in, it checks you're getting full performance. A yellow warning if energy saver is still on, "Always use energy saver" is on, the plugged-in power mode isn't "Best performance", the processor is capped below 100%, or anything else holds performance back: processor boost off or set to efficient, Intel graphics not on "Maximum performance", PCI Express or Wi-Fi power saving on, video set to save power, or the screen running below its fastest refresh rate. Green "Full performance" when nothing is. |
 | **Right now** | Power source, battery % and charge rate, energy saver on/off, power mode in use, screen brightness and refresh rate, power plan. |
 | **What changes when you unplug** | Every power plan setting that differs between plugged in and battery, side by side, with the column in use highlighted. Tick **Show settings that stay the same** for the full list. |
-| **Reminder** | Keeps running in the tray (battery icon by the clock, green or amber). If you're plugged in and energy saver is still on after 20 seconds, it pops up a notification, then again every 30 minutes until it's off. Untick the box at the bottom to make closing the window quit instead. |
+| **Reminder** (optional) | Closing the window quits the app. Tick the box at the bottom, or start it with `--tray`, to keep it running in the tray instead (battery icon by the clock, green or amber). Then if you're plugged in and energy saver or "Best power efficiency" is still on after 20 seconds, it pops up a notification, then again every 30 minutes until it's off. |
 
 It re-reads every 5 seconds while the window is open (every 30 seconds in the tray) and straight away when you plug in or unplug.
 

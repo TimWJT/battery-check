@@ -65,6 +65,52 @@ public class AdviceTests
     }
 
     [Fact]
+    public void All_good_plugged_in_says_full_performance()
+    {
+        var s = PluggedIn() with { BoostPluggedIn = 2, IntelGraphicsPluggedIn = 2, PciePluggedIn = 0, WifiPluggedIn = 0, VideoPluggedIn = 0, RefreshHz = 165, MaxRefreshHz = 165 };
+        var alerts = Advice.Evaluate(s);
+        Assert.Equal("Full performance", alerts[0].Title);
+        Assert.Empty(Advice.PerformanceLimits(s));
+    }
+
+    [Fact]
+    public void Balanced_power_mode_plugged_in_warns_without_reminding()
+    {
+        var s = PluggedIn() with { ModePluggedIn = PowerMode.Balanced };
+        var warn = Assert.Single(Advice.Evaluate(s), a => a.Level == AlertLevel.Warning);
+        Assert.Contains("Best performance", warn.Title);
+        Assert.False(warn.Remind);
+    }
+
+    [Fact]
+    public void Performance_limits_are_listed_in_one_warning()
+    {
+        var s = PluggedIn() with { BoostPluggedIn = 0, IntelGraphicsPluggedIn = 1, PciePluggedIn = 2, WifiPluggedIn = 3, VideoPluggedIn = 2, RefreshHz = 60, MaxRefreshHz = 165 };
+        Assert.Equal(6, Advice.PerformanceLimits(s).Count);
+        var warn = Assert.Single(Advice.Evaluate(s), a => a.Level == AlertLevel.Warning);
+        Assert.StartsWith("6 settings", warn.Title);
+        Assert.Contains("165 Hz", warn.Detail);
+        Assert.Contains("Change advanced power settings", warn.Detail);
+    }
+
+    [Fact]
+    public void Missing_settings_and_battery_side_are_not_limits()
+    {
+        Assert.Empty(Advice.PerformanceLimits(PluggedIn())); // none of the settings exist on this PC
+        var onBattery = PluggedIn() with { PluggedIn = false, BoostPluggedIn = 0, ModePluggedIn = PowerMode.Balanced };
+        Assert.DoesNotContain(Advice.Evaluate(onBattery), a => a.Level == AlertLevel.Warning);
+    }
+
+    [Fact]
+    public void Screen_only_limit_does_not_point_at_advanced_settings()
+    {
+        var s = PluggedIn() with { RefreshHz = 60, MaxRefreshHz = 120 };
+        var warn = Assert.Single(Advice.Evaluate(s), a => a.Level == AlertLevel.Warning);
+        Assert.StartsWith("1 setting", warn.Title);
+        Assert.DoesNotContain("advanced power settings", warn.Detail);
+    }
+
+    [Fact]
     public void Held_charge_is_explained_not_warned()
     {
         var s = PluggedIn() with { Charging = false, BatteryPercent = 79 };

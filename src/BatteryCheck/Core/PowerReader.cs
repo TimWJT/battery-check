@@ -27,8 +27,15 @@ public static class PowerReader
     private static readonly Guid SubMultimedia = new("9596fb26-9850-41fd-ac3e-f7c3c00afd4b");
     private static readonly Guid SubEnergySaver = new("de830923-a562-41af-a086-e3a2c6bad2da");
 
+    private static readonly Guid SubIntelGraphics = new("44f3beca-a7c0-460e-9df2-bb8b99e0cba6");
+
     private static readonly Guid EsChargeLevel = new("e69653ca-cf7f-4f05-aa73-cb833fa90ad4");
     private static readonly Guid CpuMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
+    private static readonly Guid Boost = new("be337238-0d82-4146-a960-4f3749d470c7");
+    private static readonly Guid IntelGraphicsPlan = new("3619c3f2-afb2-4afc-b0e9-e7fef372de36");
+    private static readonly Guid PcieAspm = new("ee12f906-d277-404b-b6da-e5fa1a576df5");
+    private static readonly Guid WifiSaving = new("12bbebe6-58d6-4636-95bb-3217ef867c1a");
+    private static readonly Guid WhenPlayingVideo = new("34c7b99f-9a6d-4b3c-8dc7-b6693b78cef4");
 
     private static readonly string[] LidActions = { "Do nothing", "Sleep", "Hibernate", "Shut down" };
     private static readonly string[] ButtonActions = { "Do nothing", "Sleep", "Hibernate", "Shut down", "Turn off the display" };
@@ -57,16 +64,21 @@ public static class PowerReader
         new("Speed", "Maximum processor speed", SubProcessor, CpuMax, Pct,
             "Below 100% caps how fast the processor can run."),
         new("Speed", "Minimum processor speed", SubProcessor, new("893dee8e-2bef-41e0-89c6-b55d0929964c"), Pct),
-        new("Speed", "Processor boost", SubProcessor, new("be337238-0d82-4146-a960-4f3749d470c7"),
+        new("Speed", "Processor boost", SubProcessor, Boost,
             v => Pick(new[] { "Off", "On", "Aggressive", "Efficient", "Efficient aggressive", "Aggressive at guaranteed", "Efficient aggressive at guaranteed" }, v),
             "Boost is the short burst of extra speed. Off makes the PC feel slower but cooler."),
-        new("Speed", "Video playback", SubMultimedia, new("10778347-1370-4ee0-8bbd-33bdacaade49"),
+        new("Speed", "Intel graphics", SubIntelGraphics, IntelGraphicsPlan,
+            v => Pick(new[] { "Maximum battery life", "Balanced", "Maximum performance" }, v),
+            "The built-in Intel graphics' own power plan."),
+        new("Speed", "When playing video", SubMultimedia, WhenPlayingVideo,
+            v => Pick(new[] { "Best quality", "Balanced", "Saves power" }, v)),
+        new("Speed", "Video quality bias", SubMultimedia, new("10778347-1370-4ee0-8bbd-33bdacaade49"),
             v => v == 0 ? "Saves power" : "Best quality"),
 
-        new("Devices", "Wi-Fi power saving", SubWireless, new("12bbebe6-58d6-4636-95bb-3217ef867c1a"),
+        new("Devices", "Wi-Fi power saving", SubWireless, WifiSaving,
             v => Pick(new[] { "Off (fastest)", "Low", "Medium", "Maximum" }, v)),
         new("Devices", "USB power saving", SubUsb, new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226"), v => v == 0 ? "Off" : "On"),
-        new("Devices", "PCI Express power saving", SubPci, new("ee12f906-d277-404b-b6da-e5fa1a576df5"),
+        new("Devices", "PCI Express power saving", SubPci, PcieAspm,
             v => Pick(new[] { "Off", "Moderate", "Maximum" }, v)),
         new("Devices", "Turn off hard disk after", SubDisk, new("6738e2c4-e8a5-4a42-b16a-e040e769756e"), Advice.Duration),
     };
@@ -180,6 +192,11 @@ public static class PowerReader
                     EnergySaverAutoOnBattery = Percent(ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: false)),
                     EnergySaverAutoPluggedIn = Percent(ReadIndex(scheme, SubEnergySaver, EsChargeLevel, ac: true)),
                     CpuMaxPluggedIn = Percent(ReadIndex(scheme, SubProcessor, CpuMax, ac: true)),
+                    BoostPluggedIn = ReadIndex(scheme, SubProcessor, Boost, ac: true),
+                    IntelGraphicsPluggedIn = ReadIndex(scheme, SubIntelGraphics, IntelGraphicsPlan, ac: true),
+                    PciePluggedIn = ReadIndex(scheme, SubPci, PcieAspm, ac: true),
+                    WifiPluggedIn = ReadIndex(scheme, SubWireless, WifiSaving, ac: true),
+                    VideoPluggedIn = ReadIndex(scheme, SubMultimedia, WhenPlayingVideo, ac: true),
                 };
             }
             else

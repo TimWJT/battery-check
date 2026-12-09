@@ -33,6 +33,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _toldAboutTray = startHidden;
+        // Closing the window quits, unless it was started in the tray (--tray) for reminders.
+        RemindCheck.IsChecked = startHidden;
         FitToScreen();
 
         _tray.OpenRequested += ShowFromTray;

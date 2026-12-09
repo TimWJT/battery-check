@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace BatteryCheck.Core;
 
@@ -8,6 +9,7 @@ public static class Advice
 {
     public const string EnergySaverFix = "Turn it off: press Win + A and click Energy saver.";
     public const string PowerModeFix = "Change it in Settings > System > Power & battery > Power mode.";
+    public const string AdvancedFix = "To change: Control Panel > Power Options > Change plan settings > Change advanced power settings (the \"Plugged in\" values).";
 
     public static IReadOnlyList<Alert> Evaluate(PowerSnapshot s)
     {
@@ -29,6 +31,12 @@ public static class Advice
                     "Power mode for plugged in is set to \"Best power efficiency\"",
                     PowerModeFix, Remind: true));
             }
+            else if (s.ModePluggedIn == PowerMode.Balanced)
+            {
+                alerts.Add(new Alert(AlertLevel.Warning,
+                    "Power mode for plugged in is \"Balanced\", not \"Best performance\"",
+                    PowerModeFix));
+            }
 
             if (s.EnergySaverAutoPluggedIn is >= 100)
             {
@@ -42,6 +50,16 @@ public static class Advice
                 alerts.Add(new Alert(AlertLevel.Warning,
                     $"The processor is capped at {s.CpuMaxPluggedIn}% when plugged in",
                     "Something lowered \"Maximum processor state\" for plugged in. Control Panel > Power Options > Change advanced power settings."));
+            }
+
+            var limits = PerformanceLimits(s);
+            if (limits.Count > 0)
+            {
+                string detail = string.Join(" ", limits.Select(l => l.Text));
+                if (limits.Any(l => l.InAdvancedSettings)) detail += " " + AdvancedFix;
+                alerts.Add(new Alert(AlertLevel.Warning,
+                    limits.Count == 1 ? "1 setting holds back performance when plugged in" : $"{limits.Count} settings hold back performance when plugged in",
+                    detail));
             }
 
             if (!s.Charging && s.BatteryPercent is >= 50 and < 100 && s.HasBattery)
@@ -70,19 +88,45 @@ public static class Advice
 
         if (alerts.TrueForAll(a => a.Level != AlertLevel.Warning))
         {
-            string where = s.PluggedIn switch
+            alerts.Insert(0, s.PluggedIn switch
             {
-                true => "for plugged in",
-                false => "for running on battery",
-                _ => "",
-            };
-            alerts.Insert(0, new Alert(AlertLevel.Good,
-                $"Everything looks normal {where}".TrimEnd(),
-                "Nothing is holding your PC in a power-saving state."));
+                true => new Alert(AlertLevel.Good, "Full performance",
+                    "You're plugged in and nothing is holding your PC back."),
+                false => new Alert(AlertLevel.Good, "Everything looks normal for running on battery",
+                    "Power saving on battery is what your settings ask for."),
+                _ => new Alert(AlertLevel.Good, "Everything looks normal",
+                    "Nothing is holding your PC in a power-saving state."),
+            });
         }
 
         return alerts;
     }
+
+    /// <summary>Plugged-in settings that are below full performance, each as one plain sentence.
+    /// Settings this PC doesn't have are skipped.</summary>
+    public static IReadOnlyList<Limit> PerformanceLimits(PowerSnapshot s)
+    {
+        var limits = new List<Limit>();
+        if (s.RefreshHz is int hz && s.MaxRefreshHz is int max && max > hz)
+            limits.Add(new($"The screen runs at {hz} Hz but can do {max} Hz (Settings > System > Display > Advanced display).", false));
+        switch (s.BoostPluggedIn)
+        {
+            case 0: limits.Add(new("Processor boost is off, so the processor never speeds up.", true)); break;
+            case 3 or 4 or 6: limits.Add(new("Processor boost is set to an efficient mode, so it speeds up less.", true)); break;
+        }
+        switch (s.IntelGraphicsPluggedIn)
+        {
+            case 0: limits.Add(new("Intel graphics is on \"Maximum battery life\".", true)); break;
+            case 1: limits.Add(new("Intel graphics is on \"Balanced\", not \"Maximum performance\".", true)); break;
+        }
+        if (s.PciePluggedIn is 1 or 2) limits.Add(new("PCI Express power saving is on, which can add small delays.", true));
+        if (s.WifiPluggedIn is >= 1 and <= 3) limits.Add(new("Wi-Fi power saving is on, which can slow the connection.", true));
+        if (s.VideoPluggedIn is 1 or 2) limits.Add(new("Video playback favours saving power over quality.", true));
+        return limits;
+    }
+
+    /// <summary>One thing holding back performance. InAdvancedSettings = fixed in the power plan's advanced settings.</summary>
+    public sealed record Limit(string Text, bool InAdvancedSettings);
 
     public static string Describe(PowerMode mode) => mode switch
     {
