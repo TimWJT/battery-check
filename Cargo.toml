@@ -1,6 +1,6 @@
 [package]
 name = "battery-check"
-version = "1.0.3"
+version = "1.1.0"
 description = "Read-only Windows power and battery dashboard"
 authors = ["Tim"]
 edition = "2021"

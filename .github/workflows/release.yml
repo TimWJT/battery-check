@@ -2,7 +2,7 @@ name: release
 
 # Tag a commit to cut a release:
 #   git tag v1.0.0 && git push origin v1.0.0
-# Every push and PR runs the tests; a tag also builds BatteryCheck.exe and publishes the release.
+# Every push and PR runs the tests; a tag also builds BatteryCheck.exe and attaches it to a DRAFT release.
 
 on:
   push:
@@ -63,6 +63,8 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: 'Battery Check ${{ github.ref_name }}'
+          # Draft: review and publish it by hand from the Releases page.
+          draft: true
           files: |
             publish/BatteryCheck.exe
             publish/BatteryCheck.exe.sha256
