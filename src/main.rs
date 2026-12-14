@@ -357,21 +357,28 @@ fn refresh() {
     .flatten() else {
         return;
     };
-    let raw = hwnd.0 as isize;
-    std::thread::spawn(move || {
-        let snap = unsafe {
+    let _ = reader_thread().send((full, hwnd.0 as isize));
+}
+
+/// One long-lived reader thread with COM set up once. Starting a thread (and COM + WMI) per read
+/// left one kernel handle behind each time (+1 per window open in a 20x open/close loop).
+fn reader_thread() -> &'static std::sync::mpsc::Sender<(bool, isize)> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<(bool, isize)>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(bool, isize)>();
+        std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let s = reader::read(full);
-            CoUninitialize();
-            s
-        };
-        let boxed = Box::into_raw(Box::new((full, snap)));
-        unsafe {
-            if PostMessageW(Some(HWND(raw as _)), WM_APP_READ, WPARAM(0), LPARAM(boxed as isize)).is_err() {
-                drop(Box::from_raw(boxed));
+            for (full, raw) in rx {
+                let snap = reader::read(full);
+                let boxed = Box::into_raw(Box::new((full, snap)));
+                if PostMessageW(Some(HWND(raw as _)), WM_APP_READ, WPARAM(0), LPARAM(boxed as isize)).is_err() {
+                    drop(Box::from_raw(boxed));
+                }
             }
-        }
-    });
+            CoUninitialize();
+        });
+        tx
+    })
 }
 
 fn on_read(full: bool, snap: PowerSnapshot) {
@@ -779,6 +786,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = SetTimer(Some(hwnd), TIMER_READ, if shown { VISIBLE_MS } else { HIDDEN_MS }, None);
                 if !shown {
                     // Nothing to draw while hidden: free the render target and the laid-out page.
+                    // The factories stay: making them again on every show crept up ~0.1 MB per
+                    // open/close; keeping them holds ~9 MB once and stays flat (2026-12-14).
                     with(|a| {
                         if let Some(r) = a.renderer.as_mut() {
                             r.release_target();
