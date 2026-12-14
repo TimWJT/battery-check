@@ -1,6 +1,2 @@
-bin/
-obj/
-publish/
+/target/
 *.user
-.vs/
-TestResults/

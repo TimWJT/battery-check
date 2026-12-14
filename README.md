@@ -39,9 +39,9 @@ The app never edits your startup list itself. To have it start hidden in the tra
 
 ## How it stays read-only
 
-It uses only Windows *read* calls: `GetSystemPowerStatus`, `PowerGetActiveScheme`, `PowerReadACValueIndex` / `PowerReadDCValueIndex`, `PowerGetEffectiveOverlayScheme`, `EnumDisplaySettings`, WMI queries, and registry keys opened without write access. It runs as a normal user (never asks for admin) and writes no files of its own. (Like any single-file .NET app, `BatteryCheck.exe` unpacks a few runtime DLLs to `%TEMP%\.net\` the first time it runs.) The only thing it launches is the Settings page, when you click **Open power settings**.
+It uses only Windows *read* calls: `GetSystemPowerStatus`, `PowerGetActiveScheme`, `PowerReadACValueIndex` / `PowerReadDCValueIndex`, `PowerGetEffectiveOverlayScheme`, `EnumDisplaySettings`, WMI `SELECT` queries, and registry keys opened with read access only. It runs as a normal user (never asks for admin) and writes no files at all. The only thing it launches is the Settings page, when you click **Open power settings**.
 
-`tests/BatteryCheck.Tests/ReadOnlyTests.cs` scans the source and fails the build if any write API (`PowerWrite…`, `PowerSetActive…`, registry `SetValue`, `powercfg`, WMI method calls, file writes) ever appears.
+`tests/read_only.rs` scans the source and fails the build if any write API (`PowerWrite…`, `PowerSetActive…`, registry writes or write access, `powercfg`, WMI method calls, file writes, starting programs) ever appears, or if a Windows feature that brings in file or device APIs is turned on.
 
 ## Limits
 
@@ -51,17 +51,14 @@ It uses only Windows *read* calls: `GetSystemPowerStatus`, `PowerGetActiveScheme
 
 ## Build from source
 
-Needs the .NET 8 SDK.
+Rust + Win32 + Direct2D, no runtime to install. Needs Rust (stable, MSVC) and the Windows SDK (for `rc.exe`, which embeds the icon and manifest).
 
 ```bash
-dotnet test
+cargo test --release
+cargo build --release
 ```
 
-```bash
-dotnet publish src/BatteryCheck/BatteryCheck.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
-```
-
-Regenerate the README screenshot with `$env:SCREENSHOT_DIR="docs"; dotnet test --filter Screenshot`. Regenerate the icon with `tools/make-icon.ps1`.
+The exe is `target/release/BatteryCheck.exe` (about 350 KB, runs on its own). The version lives only in `Cargo.toml`; CI refuses a tag that doesn't match it. Regenerate the icon with `tools/make-icon.ps1`. To compare a read with the old app: `cargo test --release dump_this_pc -- --ignored --nocapture`.
 
 ## Licence
 
